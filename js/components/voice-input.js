@@ -110,7 +110,8 @@ export default {
         return {
           ...op, ok: okName,
           label: '存放物品',
-          text: (op.name || '（缺物品名）') + '　放在　' + (op.path.join(' › ') || '（未指定位置）')
+          text: (op.name || '（缺物品名）') + (op.qty ? '（' + op.qty + '个）' : '') + '　放在　'
+            + (op.path.join(' › ') || '（未指定位置）')
             + (op.category ? '　类别：' + op.category : ''),
         };
       }
@@ -166,7 +167,7 @@ export default {
               const r = await ensureCategoryByName(op.category);
               categoryId = r.categoryId;
             }
-            await addItem({ name: op.name, locationId, categoryId });
+            await addItem({ name: op.name, locationId, categoryId, quantity: op.qty || 1 });
             newItem++;
           } else if (op.type === 'move_location') {
             const fromNode = op.fromNode || resolveByPath(op.from);

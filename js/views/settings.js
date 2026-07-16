@@ -3,6 +3,7 @@
 import { store, setMeta } from '../store.js';
 import { exportBackup, readBackup, restoreBackup, mergeBackup } from '../backup.js';
 import { toast, confirmDialog, fmtBytes, fmtDate, env } from '../ui.js';
+import { APP_VERSION, CHANGELOG } from '../version.js';
 import * as db from '../db.js';
 
 const { ref, reactive, computed, onMounted } = Vue;
@@ -15,6 +16,7 @@ export default {
     const swVersion = ref('—');
     const pendingRestore = ref(null); // 解析后的备份，等确认
     const showInstall = ref(false);
+    const showChangelog = ref(false);
 
     const counts = computed(() => ({
       items: store.items.length,
@@ -129,7 +131,8 @@ export default {
     }
 
     return {
-      restoreInput, estimate, swVersion, pendingRestore, showInstall,
+      restoreInput, estimate, swVersion, pendingRestore, showInstall, showChangelog,
+      APP_VERSION, CHANGELOG,
       counts, lastBackup, persistGranted, env,
       fmtBytes, fmtDate,
       doExport, onRestoreFile, doMerge, doOverwrite, wipeAll,
@@ -197,7 +200,23 @@ export default {
 
       <div class="settings-group">
         <div class="settings-group-title">关于</div>
-        <div class="settings-line">版本：{{ swVersion }}</div>
+        <div class="settings-line">当前版本：{{ APP_VERSION }}<span v-if="swVersion !== '—' && swVersion !== APP_VERSION">（已装：{{ swVersion }}，重开可更新）</span></div>
+        <button class="btn-outline btn-block" @click="showChangelog = !showChangelog">
+          {{ showChangelog ? '收起版本历史' : '查看版本历史 / 每个版本做了什么' }}
+        </button>
+        <div v-if="showChangelog" class="changelog">
+          <div v-for="v in CHANGELOG" :key="v.version" class="changelog-item">
+            <div class="changelog-head">
+              <span class="changelog-ver">{{ v.version }}</span>
+              <span class="changelog-title">{{ v.title }}</span>
+              <span class="changelog-date">{{ v.date }}</span>
+            </div>
+            <ul class="changelog-list">
+              <li v-for="(t, i) in v.items" :key="i">{{ t }}</li>
+            </ul>
+          </div>
+          <div class="changelog-note">想回到某个旧版本？告诉负责维护的人「回滚到 vX」即可。</div>
+        </div>
         <div class="settings-line settings-danger-zone">
           <button class="btn-danger-outline btn-block" @click="wipeAll">清空全部数据</button>
         </div>

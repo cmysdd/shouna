@@ -71,6 +71,45 @@ function stripTrail(s, words) {
 function stripQuantifier(s) {
   return stripLead(s, NUM_WORDS);
 }
+
+// —— 从物品名开头抽取数量 ——
+// "三个黄衣服"→{qty:3,name:'黄衣服'}；"2瓶酱油"→{qty:2,name:'酱油'}；"黄衣服"→{qty:null,name:'黄衣服'}
+const CN_DIGIT = { 零:0, 〇:0, 一:1, 二:2, 两:2, 俩:2, 三:3, 四:4, 五:5, 六:6, 七:7, 八:8, 九:9, 十:10 };
+const QUANTIFIERS = ['个', '只', '条', '张', '瓶', '盒', '包', '袋', '副', '双', '件', '把', '支', '本', '罐', '桶', '块', '台', '部', '根', '串', '套', '份'];
+function parseCnNumber(str) {
+  // 支持："十"=10、"十五"=15、"二十"=20、"二十三"=23、纯个位
+  str = str.trim();
+  if (/^\d+$/.test(str)) return parseInt(str, 10);
+  if (str === '十') return 10;
+  let m = str.match(/^(.?)十(.?)$/);
+  if (m) {
+    const tens = m[1] ? (CN_DIGIT[m[1]] ?? null) : 1;
+    const ones = m[2] ? (CN_DIGIT[m[2]] ?? null) : 0;
+    if (tens === null || ones === null) return null;
+    return tens * 10 + ones;
+  }
+  if (str.length === 1 && str in CN_DIGIT) return CN_DIGIT[str];
+  return null;
+}
+function extractQuantity(name) {
+  const s = (name || '').trim();
+  if (!s) return { qty: null, name: s };
+  // 匹配开头的 数字/中文数 + 可选量词
+  const m = s.match(/^([0-9]+|[零〇一二两俩三四五六七八九十]+)([个只条张瓶盒包袋副双件把支本罐桶块台部根串套份])?(.+)$/);
+  if (!m) return { qty: null, name: s };
+  const num = parseCnNumber(m[1]);
+  if (num === null || num <= 0) return { qty: null, name: s };
+  const hasQuantifier = !!m[2];
+  const rest = m[3].trim();
+  // 没量词时要谨慎：只有"数字+量词+名"才算数量，避免把"三星充电器"的"三"当数量
+  // 但用户口语常省量词（"三黄衣服"少见，"三个黄衣服"常见）——所以无量词时不当数量，除非是阿拉伯数字后接明显物品
+  if (!hasQuantifier) {
+    if (/^[0-9]+$/.test(m[1]) && rest) return { qty: num, name: rest }; // "3黄衣服"
+    return { qty: null, name: s }; // 中文数字无量词，保守不拆（"三星"不误伤）
+  }
+  if (!rest) return { qty: null, name: s }; // "三个"后面没东西，不拆
+  return { qty: num, name: rest };
+}
 // 把 "A的B的C" / "A下面的B" 拆成层级 ['A','B','C']
 function splitPathNames(s) {
   s = (s || '').trim();
@@ -206,6 +245,13 @@ function parseNew(s, newIdx) {
   });
 }
 
+// 存放物品的可读展示（统一含数量/类别）
+function putDisplay(op) {
+  return (op.name || '（未命名物品）') + (op.qty ? ' ×' + op.qty : '') + ' → '
+    + ((op.path || []).join(' › ') || '（未指定位置）')
+    + (op.category ? '（' + op.category + '）' : '');
+}
+
 // —— 存放物品 ——（支持并列："把黄衣服和蓝裤子放在主卧衣柜" → 两件、同一位置）
 function parsePut(s, putIdx) {
   const verb = matchedWordAt(s, putIdx, VERB_PUT);
@@ -224,14 +270,12 @@ function parsePut(s, putIdx) {
 
   const names = thing.split(CONJ_ITEM_RE).map(t => t.trim()).filter(Boolean);
   if (!names.length) names.push('');   // 没说物品名：保留一条空名操作，交给界面提示补
-  return names.map(name => ({
-    type: 'put_item',
-    name,
-    path,
-    category,
-    display: (name || '（未命名物品）') + ' → ' + (path.join(' › ') || '（未指定位置）')
-      + (category ? '（' + category + '）' : ''),
-  }));
+  return names.map(raw => {
+    const { qty, name } = extractQuantity(raw);
+    const op = { type: 'put_item', name, qty, path, category };
+    op.display = putDisplay(op);
+    return op;
+  });
 }
 
 // —— 主入口：一句话 → 操作数组 ——
@@ -251,8 +295,7 @@ export function parseVoiceCommand(text) {
         if (ops[i].type !== 'put_item') break;
         if (!ops[i].category) {
           ops[i].category = catOnly;
-          ops[i].display = (ops[i].name || '（未命名物品）') + ' → '
-            + (ops[i].path.join(' › ') || '（未指定位置）') + '（' + catOnly + '）';
+          ops[i].display = putDisplay(ops[i]);
         }
       }
       continue;
@@ -269,11 +312,11 @@ export function parseVoiceCommand(text) {
           continue;
         }
         if (prev.type === 'put_item' && cont) {
-          // 续接存放：同一位置再放一件（"把伞放在玄关，还有雨衣"）
-          ops.push({
-            type: 'put_item', name: cont, path: prev.path, category: null,
-            display: cont + ' → ' + (prev.path.join(' › ') || '（未指定位置）'),
-          });
+          // 续接存放：同一位置再放一件（"把伞放在玄关，还有雨衣"），同样支持数量
+          const { qty, name } = extractQuantity(cont);
+          const op = { type: 'put_item', name, qty, path: prev.path, category: null };
+          op.display = putDisplay(op);
+          ops.push(op);
           continue;
         }
       }

@@ -388,6 +388,16 @@ textarea.input { resize: vertical; }
 .import-option { margin-top: 14px; }
 .import-hint { color: var(--text-sub); font-size: 13px; margin-top: 6px; line-height: 1.6; }
 
+/* ---- 版本历史 ---- */
+.changelog { margin-top: 10px; display: flex; flex-direction: column; gap: 14px; }
+.changelog-item { border-left: 3px solid var(--green-light); padding-left: 12px; }
+.changelog-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.changelog-ver { background: var(--green); color: #fff; border-radius: 6px; padding: 1px 8px; font-size: 13px; font-weight: 700; }
+.changelog-title { font-weight: 600; font-size: 14px; }
+.changelog-date { color: var(--text-mute); font-size: 12px; margin-left: auto; }
+.changelog-list { margin: 6px 0 0; padding-left: 18px; color: var(--text-sub); font-size: 13px; line-height: 1.7; }
+.changelog-note { color: var(--text-mute); font-size: 12px; margin-top: 4px; }
+
 /* ---- 语音录入 ---- */
 .search-row { display: flex; gap: 8px; align-items: stretch; }
 .search-row .search-box { flex: 1; }
