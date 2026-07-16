@@ -63,6 +63,24 @@ export default {
       else router.push('/locations/' + loc.id);
     }
 
+    // —— 思维导图交互 ——
+    const selectedNodeId = ref(null);
+    const selectedNode = computed(() =>
+      selectedNodeId.value ? getLocation(selectedNodeId.value) : null);
+
+    // 非管理态点节点：有子级则展开/收起，叶子则进入看物品；「家」节点只展开
+    function onMapTap(node) {
+      if (node.isHome) return;
+      if (node.hasKids) toggleExpand(node.id);
+      else router.push('/locations/' + node.id);
+    }
+    // 管理态点节点：选中它（再点一次同一个可展开/收起）；「家」节点忽略
+    function onMapSelect(node) {
+      if (node.isHome) { selectedNodeId.value = null; return; }
+      if (selectedNodeId.value === node.id && node.hasKids) { toggleExpand(node.id); return; }
+      selectedNodeId.value = node.id;
+    }
+
     async function createSub(parentId) {
       const name = newName.value.trim();
       if (!name) { adding.value = false; return; }
@@ -123,12 +141,14 @@ export default {
         });
         if (!ok) return;
         await deleteLocation(loc.id);
+        if (selectedNodeId.value === loc.id) selectedNodeId.value = null;
         toast('已删除');
       } catch (e) { toast(e.message || '删除失败', { type: 'error', duration: 3000 }); }
     }
 
     return {
       viewMode, setView, expanded, toggleExpand,
+      selectedNodeId, selectedNode, onMapTap, onMapSelect,
       currentId, current, children, crumbs, hereItems,
       manage, adding, newName, renaming, isEmptyRoot, roomPick,
       COMMON_ROOMS, quickCreateRooms,
@@ -153,7 +173,7 @@ export default {
       <!-- 视图切换 + 提示 -->
       <div v-if="!isEmptyRoot" class="loc-viewbar">
         <div class="seg">
-          <button class="seg-btn" :class="{ 'seg-on': viewMode==='tree' }" @click="setView('tree')">🗂️ 全景图</button>
+          <button class="seg-btn" :class="{ 'seg-on': viewMode==='tree' }" @click="setView('tree')">🧠 导图</button>
           <button class="seg-btn" :class="{ 'seg-on': viewMode==='list' }" @click="setView('list')">📂 逐层看</button>
         </div>
         <span v-if="manage" class="loc-manage-hint">管理中：可加子位置、移动层级、改名、删除</span>
@@ -171,25 +191,33 @@ export default {
         <button class="btn-primary btn-lg" @click="quickCreateRooms">一键创建</button>
       </div>
 
-      <!-- ===== 树形全景视图 ===== -->
+      <!-- ===== 思维导图全景视图 ===== -->
       <template v-else-if="viewMode==='tree'">
-        <div class="tree-wrap">
-          <location-tree :parent-id="null" :depth="0" :expanded="expanded" :manage="manage"
-            @toggle="toggleExpand" @tap="onTreeTap"
-            @add="startAddUnder" @move="startMove" @rename="startRename" @remove="remove" />
+        <div class="map-hint">👆 点节点展开/收起；{{ manage ? '点节点后下方可加子位置、移动、改名、删除' : '点最外层位置进去看物品' }}</div>
+        <location-map :expanded="expanded" :manage="manage" :selected-id="selectedNodeId"
+          @tap="onMapTap" @select="onMapSelect" />
+
+        <!-- 管理态：选中节点后的操作条 -->
+        <div v-if="manage && selectedNode" class="map-actionbar">
+          <div class="map-actionbar-title">📁 {{ selectedNode.name }}</div>
+          <div class="map-actionbar-btns">
+            <button class="btn-mini" @click="startAddUnder(selectedNode)">＋子位置</button>
+            <button class="btn-mini" @click="startMove(selectedNode)">移动</button>
+            <button class="btn-mini" @click="startRename(selectedNode)">改名</button>
+            <button class="btn-mini btn-danger-mini" @click="remove(selectedNode)">删除</button>
+          </div>
+        </div>
+        <div v-if="manage && !selectedNode" class="picker-add">
+          <button class="btn-text btn-add" @click="startAddUnder(null)">＋ 添加房间</button>
         </div>
 
         <!-- 行内：给某节点加子位置 -->
         <div v-if="addingUnder !== null" class="tree-add-inline">
-          <input v-model="addUnderName" class="input" placeholder="子位置名，如：第二个抽屉"
+          <input v-model="addUnderName" class="input"
+                 :placeholder="addingUnder ? '子位置名，如：第二个抽屉' : '房间名，如：卧室'"
                  @keydown.enter="confirmAddUnder" />
           <button class="btn-mini btn-primary" @click="confirmAddUnder">创建</button>
           <button class="btn-mini" @click="addingUnder=null">取消</button>
-        </div>
-
-        <!-- 顶层加房间 -->
-        <div v-if="manage && addingUnder===null" class="picker-add">
-          <button class="btn-text btn-add" @click="startAddUnder(null)">＋ 添加房间</button>
         </div>
 
         <!-- 行内改名 -->

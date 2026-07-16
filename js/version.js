@@ -1,10 +1,18 @@
 // version.js — 版本号 + 每个版本的功能清单（应用内"关于"展示；也是回滚时的对照表）
 // 新增版本时：在数组开头加一条，并把 sw.js 的 CACHE_VERSION 同步为这里的 current。
 
-export const APP_VERSION = 'v7';
+export const APP_VERSION = 'v8';
 
 // 从新到旧
 export const CHANGELOG = [
+  {
+    version: 'v8', date: '2026-07-16',
+    title: '位置改成真·思维导图',
+    items: [
+      '位置「导图」视图重做：中心「家」向外发散，气泡节点 + 彩色曲线连接，一眼看清层级',
+      '点节点展开/收起分支；管理态选中节点后可加子位置、移动、改名、删除',
+    ],
+  },
   {
     version: 'v7', date: '2026-07-16',
     title: '语音识别数量 + 版本历史',

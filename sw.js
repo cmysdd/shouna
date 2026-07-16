@@ -2,7 +2,7 @@
 // ⚠️ 每次修改任何静态文件（html/css/js/图标/lib）后，必须把下面的 CACHE_VERSION +1，
 //    并把新增的静态文件加进 ASSETS 列表，否则用户端不会更新或离线会缺文件。
 
-const CACHE_VERSION = 'v7';
+const CACHE_VERSION = 'v8';
 const CACHE_NAME = 'shouna-' + CACHE_VERSION;
 
 const ASSETS = [
@@ -35,6 +35,7 @@ const ASSETS = [
   './js/components/category-icon.js',
   './js/components/voice-input.js',
   './js/components/location-tree.js',
+  './js/components/location-map.js',
   './icons/icon-192.png',
   './icons/icon-512.png',
   './icons/icon-maskable-512.png',

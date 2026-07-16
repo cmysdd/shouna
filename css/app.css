@@ -312,24 +312,45 @@ textarea.input { resize: vertical; }
 .loc-empty-hint { color: var(--text-mute); font-size: 14px; text-align: center; padding: 20px; }
 .section-label { font-size: 13px; color: var(--text-sub); font-weight: 600; margin: 8px 2px; }
 
-/* ---- 位置视图切换条 ---- */
+/* ---- 位置思维导图 ---- */
+.map-hint { color: var(--text-mute); font-size: 12px; margin-bottom: 8px; }
+.map-scroll {
+  background: linear-gradient(135deg, #fafdfb, #f2f7f4);
+  border: 1px solid var(--border); border-radius: var(--radius);
+  box-shadow: var(--shadow); margin-bottom: 12px;
+  overflow: auto; -webkit-overflow-scrolling: touch;
+  max-height: 62vh;
+}
+.map-canvas { position: relative; min-width: 100%; }
+.map-svg { position: absolute; left: 0; top: 0; pointer-events: none; }
+.map-node {
+  position: absolute; height: 38px; display: flex; align-items: center; gap: 4px;
+  padding: 0 10px; border: 2px solid; border-radius: 19px; background: #fff;
+  box-shadow: 0 2px 6px rgba(0,0,0,.08); cursor: pointer; box-sizing: border-box;
+  transition: transform .08s;
+}
+.map-node:active { transform: scale(.96); }
+.map-node-home { box-shadow: 0 3px 10px rgba(59,125,91,.35); }
+.map-node-sel { box-shadow: 0 0 0 3px rgba(59,125,91,.35), 0 2px 6px rgba(0,0,0,.1); }
+.map-node-name { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1; }
+.map-node-count { color: #fff; font-size: 11px; font-weight: 700; border-radius: 9px; padding: 0 6px; min-width: 18px; text-align: center; flex-shrink: 0; }
+.map-node-toggle { font-size: 16px; font-weight: 700; flex-shrink: 0; width: 14px; text-align: center; }
+
+/* 管理态：选中节点的操作条 */
+.map-actionbar {
+  background: var(--card); border-radius: var(--radius); padding: 12px; box-shadow: var(--shadow);
+  margin-bottom: 12px; display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+}
+.map-actionbar-title { font-weight: 600; }
+.map-actionbar-btns { display: flex; gap: 6px; flex-wrap: wrap; }
+
+/* ---- 位置切换条 ---- */
 .loc-viewbar { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; flex-wrap: wrap; }
 .seg { display: inline-flex; background: var(--border); border-radius: 10px; padding: 3px; }
 .seg-btn { padding: 6px 12px; border-radius: 8px; font-size: 14px; color: var(--text-sub); }
 .seg-on { background: var(--card); color: var(--green); font-weight: 600; box-shadow: var(--shadow); }
 .loc-manage-hint { color: var(--text-mute); font-size: 12px; }
 
-/* ---- 位置树形全景 ---- */
-.tree-wrap { background: var(--card); border-radius: var(--radius); padding: 6px 4px; box-shadow: var(--shadow); margin-bottom: 12px; overflow-x: auto; }
-.tree-node { }
-.tree-row { display: flex; align-items: center; gap: 4px; padding: 7px 6px; border-radius: 8px; min-height: 40px; }
-.tree-row-active { background: var(--green-light); }
-.tree-toggle { width: 24px; height: 24px; flex-shrink: 0; color: var(--text-sub); font-size: 13px; border-radius: 6px; }
-.tree-toggle-leaf { color: var(--text-mute); opacity: .4; }
-.tree-name { flex: 1; font-weight: 500; white-space: nowrap; display: flex; align-items: center; gap: 6px; min-width: 0; }
-.tree-count { background: var(--green-light); color: var(--green-dark); border-radius: 10px; padding: 0 7px; font-size: 12px; font-weight: 600; }
-.tree-tools { display: flex; gap: 3px; flex-shrink: 0; }
-.tree-tools .btn-mini { padding: 5px 7px; font-size: 13px; }
 .tree-add-inline { display: flex; gap: 6px; align-items: center; margin-bottom: 12px; }
 .tree-add-inline .input { flex: 1; }
 
