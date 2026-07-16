@@ -1,0 +1,8 @@
+# 不发布到网站的东西
+.claude/
+dev/e2e.mjs
+
+# 系统杂项
+Thumbs.db
+desktop.ini
+.DS_Store

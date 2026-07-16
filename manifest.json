@@ -1,0 +1,18 @@
+{
+  "name": "家庭收纳",
+  "short_name": "收纳",
+  "description": "记录家里物品的存放位置，随手一搜就能找到。",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#f5f6f5",
+  "theme_color": "#3b7d5b",
+  "lang": "zh-CN",
+  "dir": "ltr",
+  "icons": [
+    { "src": "./icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "./icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "./icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

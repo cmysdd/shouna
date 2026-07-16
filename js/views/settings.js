@@ -1,0 +1,210 @@
+// settings.js — 设置：备份/恢复、存储用量、安装教程、版本、清空数据
+
+import { store, setMeta } from '../store.js';
+import { exportBackup, readBackup, restoreBackup } from '../backup.js';
+import { toast, confirmDialog, fmtBytes, fmtDate, env } from '../ui.js';
+import * as db from '../db.js';
+
+const { ref, reactive, computed, onMounted } = Vue;
+
+export default {
+  name: 'SettingsView',
+  setup() {
+    const restoreInput = ref(null);
+    const estimate = reactive({ usage: 0, quota: 0, loaded: false });
+    const swVersion = ref('—');
+    const pendingRestore = ref(null); // 解析后的备份，等确认
+    const showInstall = ref(false);
+
+    const counts = computed(() => ({
+      items: store.items.length,
+      locations: store.locations.length,
+      categories: store.categories.length,
+      photoBytes: store.meta.photoBytes || 0,
+    }));
+    const lastBackup = computed(() => store.meta.lastBackupAt ? fmtDate(store.meta.lastBackupAt) : '从未备份');
+    const persistGranted = computed(() => store.meta.persistGranted === true);
+
+    onMounted(async () => {
+      if (navigator.storage && navigator.storage.estimate) {
+        try {
+          const est = await navigator.storage.estimate();
+          estimate.usage = est.usage || 0;
+          estimate.quota = est.quota || 0;
+          estimate.loaded = true;
+        } catch (e) { /* 忽略 */ }
+      }
+      // 向 SW 查询版本号
+      if (navigator.serviceWorker && navigator.serviceWorker.controller) {
+        try {
+          const mc = new MessageChannel();
+          mc.port1.onmessage = (ev) => { if (ev.data && ev.data.version) swVersion.value = ev.data.version; };
+          navigator.serviceWorker.controller.postMessage({ type: 'GET_VERSION' }, [mc.port2]);
+        } catch (e) { /* 忽略 */ }
+      }
+    });
+
+    async function doExport() {
+      try {
+        const r = await exportBackup();
+        toast(`已导出 ${r.count} 件物品、${r.photos} 张照片`);
+      } catch (e) {
+        toast(e.message || '导出失败', { type: 'error', duration: 3000 });
+      }
+    }
+
+    async function onRestoreFile(e) {
+      const file = e.target.files && e.target.files[0];
+      e.target.value = '';
+      if (!file) return;
+      try {
+        pendingRestore.value = await readBackup(file);
+      } catch (err) {
+        toast(err.message || '无法读取备份文件', { type: 'error', duration: 3000 });
+      }
+    }
+
+    async function confirmRestore() {
+      const parsed = pendingRestore.value;
+      if (!parsed) return;
+      const ok = await confirmDialog({
+        title: '恢复备份',
+        message: `将清空当前全部数据，替换为备份中的 ${parsed.summary.items} 件物品、${parsed.summary.photos} 张照片。此操作不可撤销，确定继续？`,
+        okText: '清空并恢复', danger: true,
+      });
+      if (!ok) return;
+      try {
+        await restoreBackup(parsed);
+        pendingRestore.value = null;
+        toast('恢复完成');
+      } catch (e) {
+        toast(e.message || '恢复失败', { type: 'error', duration: 3000 });
+      }
+    }
+
+    async function wipeAll() {
+      const ok1 = await confirmDialog({
+        title: '清空全部数据',
+        message: '这会删除所有物品、位置、分类和照片，且无法恢复。强烈建议先导出备份。确定继续？',
+        okText: '我已备份，继续', danger: true,
+      });
+      if (!ok1) return;
+      const ok2 = await confirmDialog({
+        title: '再次确认',
+        message: '真的要清空全部数据吗？',
+        okText: '清空', danger: true,
+      });
+      if (!ok2) return;
+      try {
+        await db.clearAll();
+        store.items = [];
+        store.locations = [];
+        store.categories = [];
+        store.meta = {};
+        // 重新初始化预置分类
+        location.reload();
+      } catch (e) { toast('清空失败', { type: 'error' }); }
+    }
+
+    return {
+      restoreInput, estimate, swVersion, pendingRestore, showInstall,
+      counts, lastBackup, persistGranted, env,
+      fmtBytes, fmtDate,
+      doExport, onRestoreFile, confirmRestore, wipeAll,
+      cancelRestore: () => { pendingRestore.value = null; },
+    };
+  },
+  template: `
+    <div class="view view-settings">
+      <div class="view-header">
+        <span class="header-spacer"></span>
+        <div class="view-title">设置</div>
+        <span class="header-spacer"></span>
+      </div>
+
+      <div class="settings-group">
+        <div class="settings-group-title">数据备份</div>
+        <div class="settings-note">
+          数据只保存在本设备。<b>换手机、清理浏览器或系统回收空间都可能导致数据丢失</b>，请定期导出备份。
+        </div>
+        <button class="btn-primary btn-block" @click="doExport">⬇️ 导出备份</button>
+        <input ref="restoreInput" type="file" accept=".zip,application/zip" hidden @change="onRestoreFile" />
+        <button class="btn-outline btn-block" @click="restoreInput.click()">⬆️ 从备份恢复</button>
+        <div class="settings-line">上次备份：{{ lastBackup }}</div>
+      </div>
+
+      <div class="settings-group">
+        <div class="settings-group-title">存储情况</div>
+        <div class="settings-line">物品 {{ counts.items }} 件 · 位置 {{ counts.locations }} 个 · 分类 {{ counts.categories }} 个</div>
+        <div class="settings-line">照片占用：约 {{ fmtBytes(counts.photoBytes) }}</div>
+        <div v-if="estimate.loaded" class="settings-line">
+          本站总用量：{{ fmtBytes(estimate.usage) }}<span v-if="estimate.quota"> / 可用约 {{ fmtBytes(estimate.quota) }}</span>
+        </div>
+        <div class="settings-line">
+          持久化存储：{{ persistGranted ? '✅ 已开启（不易被系统清理）' : '未开启（系统空间紧张时可能被清理，请常备份）' }}
+        </div>
+      </div>
+
+      <div class="settings-group">
+        <div class="settings-group-title">添加到主屏幕</div>
+        <div class="settings-note">
+          把本页添加到手机主屏幕，像 App 一样从桌面图标打开，数据更不容易被清理，也能离线使用。
+        </div>
+        <button class="btn-outline btn-block" @click="showInstall = !showInstall">{{ showInstall ? '收起说明' : '查看安装方法' }}</button>
+        <div v-if="showInstall" class="install-guide">
+          <div class="install-block">
+            <b>iPhone / iPad（Safari）</b>
+            <ol>
+              <li>用 <b>Safari</b> 打开本页（不要在微信里打开）</li>
+              <li>点底部中间的「分享」按钮 <span class="mono">⬆️</span></li>
+              <li>下滑选择「添加到主屏幕」</li>
+              <li>以后从桌面图标打开使用</li>
+            </ol>
+            <div class="install-warn">⚠️ 主屏幕 App 与 Safari 里的数据是分开的。如果你已在 Safari 里录了数据，请先在 Safari 里「导出备份」，再从主屏幕打开、「从备份恢复」。</div>
+          </div>
+          <div class="install-block">
+            <b>安卓（Chrome / 浏览器）</b>
+            <ol>
+              <li>用系统浏览器打开本页</li>
+              <li>点右上角菜单「⋮」</li>
+              <li>选择「安装应用」或「添加到主屏幕」</li>
+            </ol>
+          </div>
+        </div>
+      </div>
+
+      <div class="settings-group">
+        <div class="settings-group-title">关于</div>
+        <div class="settings-line">版本：{{ swVersion }}</div>
+        <div class="settings-line settings-danger-zone">
+          <button class="btn-danger-outline btn-block" @click="wipeAll">清空全部数据</button>
+        </div>
+      </div>
+
+      <!-- 恢复确认摘要 -->
+      <div v-if="pendingRestore" class="sheet-mask" @click.self="cancelRestore">
+        <div class="sheet sheet-auto">
+          <div class="sheet-header">
+            <button class="btn-text" @click="cancelRestore">取消</button>
+            <div class="sheet-title">确认恢复</div>
+            <span class="sheet-header-spacer"></span>
+          </div>
+          <div class="sheet-body">
+            <div class="restore-summary">
+              <div>该备份包含：</div>
+              <ul>
+                <li>物品 {{ pendingRestore.summary.items }} 件</li>
+                <li>位置 {{ pendingRestore.summary.locations }} 个</li>
+                <li>分类 {{ pendingRestore.summary.categories }} 个</li>
+                <li>照片 {{ pendingRestore.summary.photos }} 张</li>
+              </ul>
+              <div>导出于：{{ pendingRestore.summary.exportedAt }}</div>
+              <div class="install-warn">恢复会<b>清空并替换</b>当前全部数据。</div>
+            </div>
+            <button class="btn-danger btn-block" @click="confirmRestore">清空并恢复</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  `,
+};
