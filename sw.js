@@ -2,7 +2,7 @@
 // ⚠️ 每次修改任何静态文件（html/css/js/图标/lib）后，必须把下面的 CACHE_VERSION +1，
 //    并把新增的静态文件加进 ASSETS 列表，否则用户端不会更新或离线会缺文件。
 
-const CACHE_VERSION = 'v2';
+const CACHE_VERSION = 'v3';
 const CACHE_NAME = 'shouna-' + CACHE_VERSION;
 
 const ASSETS = [

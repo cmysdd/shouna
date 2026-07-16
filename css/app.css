@@ -364,6 +364,8 @@ textarea.input { resize: vertical; }
 .install-warn { background: var(--warn-bg); color: var(--warn-text); border-radius: 8px; padding: 8px 10px; font-size: 13px; margin-top: 6px; }
 .mono { font-family: monospace; }
 .restore-summary { font-size: 14px; margin-bottom: 14px; }
+.import-option { margin-top: 14px; }
+.import-hint { color: var(--text-sub); font-size: 13px; margin-top: 6px; line-height: 1.6; }
 
 /* ---- 底部抽屉 sheet ---- */
 .sheet-mask { position: fixed; inset: 0; background: rgba(0,0,0,.4); z-index: 80; display: flex; flex-direction: column; justify-content: flex-end; }

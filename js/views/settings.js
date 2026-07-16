@@ -1,7 +1,7 @@
 // settings.js — 设置：备份/恢复、存储用量、安装教程、版本、清空数据
 
 import { store, setMeta } from '../store.js';
-import { exportBackup, readBackup, restoreBackup } from '../backup.js';
+import { exportBackup, readBackup, restoreBackup, mergeBackup } from '../backup.js';
 import { toast, confirmDialog, fmtBytes, fmtDate, env } from '../ui.js';
 import * as db from '../db.js';
 
@@ -64,11 +64,33 @@ export default {
       }
     }
 
-    async function confirmRestore() {
+    async function doMerge() {
       const parsed = pendingRestore.value;
       if (!parsed) return;
       const ok = await confirmDialog({
-        title: '恢复备份',
+        title: '合并导入',
+        message: `把备份里的内容并入当前数据：新的加进来、相同的保留较新的一份，你现有的东西不会被删除。确定合并？`,
+        okText: '开始合并',
+      });
+      if (!ok) return;
+      try {
+        const r = await mergeBackup(parsed);
+        pendingRestore.value = null;
+        const parts = [];
+        if (r.itemsAdded) parts.push(`新增 ${r.itemsAdded} 件`);
+        if (r.itemsUpdated) parts.push(`更新 ${r.itemsUpdated} 件`);
+        if (r.itemsKept) parts.push(`保留 ${r.itemsKept} 件`);
+        toast('合并完成：' + (parts.join('，') || '无变化'), { duration: 3000 });
+      } catch (e) {
+        toast(e.message || '合并失败', { type: 'error', duration: 3000 });
+      }
+    }
+
+    async function doOverwrite() {
+      const parsed = pendingRestore.value;
+      if (!parsed) return;
+      const ok = await confirmDialog({
+        title: '覆盖恢复',
         message: `将清空当前全部数据，替换为备份中的 ${parsed.summary.items} 件物品、${parsed.summary.photos} 张照片。此操作不可撤销，确定继续？`,
         okText: '清空并恢复', danger: true,
       });
@@ -110,7 +132,7 @@ export default {
       restoreInput, estimate, swVersion, pendingRestore, showInstall,
       counts, lastBackup, persistGranted, env,
       fmtBytes, fmtDate,
-      doExport, onRestoreFile, confirmRestore, wipeAll,
+      doExport, onRestoreFile, doMerge, doOverwrite, wipeAll,
       cancelRestore: () => { pendingRestore.value = null; },
     };
   },
@@ -129,7 +151,7 @@ export default {
         </div>
         <button class="btn-primary btn-block" @click="doExport">⬇️ 导出备份</button>
         <input ref="restoreInput" type="file" accept=".zip,application/zip" hidden @change="onRestoreFile" />
-        <button class="btn-outline btn-block" @click="restoreInput.click()">⬆️ 从备份恢复</button>
+        <button class="btn-outline btn-block" @click="restoreInput.click()">⬆️ 导入备份（合并 / 覆盖）</button>
         <div class="settings-line">上次备份：{{ lastBackup }}</div>
       </div>
 
@@ -181,17 +203,17 @@ export default {
         </div>
       </div>
 
-      <!-- 恢复确认摘要 -->
+      <!-- 导入方式选择 -->
       <div v-if="pendingRestore" class="sheet-mask" @click.self="cancelRestore">
         <div class="sheet sheet-auto">
           <div class="sheet-header">
             <button class="btn-text" @click="cancelRestore">取消</button>
-            <div class="sheet-title">确认恢复</div>
+            <div class="sheet-title">选择导入方式</div>
             <span class="sheet-header-spacer"></span>
           </div>
           <div class="sheet-body">
             <div class="restore-summary">
-              <div>该备份包含：</div>
+              <div>这份备份包含：</div>
               <ul>
                 <li>物品 {{ pendingRestore.summary.items }} 件</li>
                 <li>位置 {{ pendingRestore.summary.locations }} 个</li>
@@ -199,9 +221,17 @@ export default {
                 <li>照片 {{ pendingRestore.summary.photos }} 张</li>
               </ul>
               <div>导出于：{{ pendingRestore.summary.exportedAt }}</div>
-              <div class="install-warn">恢复会<b>清空并替换</b>当前全部数据。</div>
             </div>
-            <button class="btn-danger btn-block" @click="confirmRestore">清空并恢复</button>
+
+            <div class="import-option">
+              <button class="btn-primary btn-block" @click="doMerge">合并导入（保留我现有的东西）</button>
+              <div class="import-hint">把备份里的内容并进来：新的加进来、相同的取较新的一份，你现在已有的<b>不会被删</b>。多人各自记录、想合到一起时用这个。</div>
+            </div>
+
+            <div class="import-option">
+              <button class="btn-danger-outline btn-block" @click="doOverwrite">覆盖恢复（清空后替换）</button>
+              <div class="import-hint">先<b>清空当前全部数据</b>，再换成这份备份的内容。换手机、或想找回某个时间点的完整快照时用。此操作不可撤销。</div>
+            </div>
           </div>
         </div>
       </div>
