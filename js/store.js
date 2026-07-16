@@ -2,6 +2,7 @@
 // 家庭物品量级（几百~几千条）全量常驻内存，搜索/筛选/树路径全部内存计算。
 
 import * as db from './db.js';
+import { guessCategoryName } from './classify.js';
 
 const { reactive } = Vue;
 
@@ -173,6 +174,32 @@ export async function moveLocation(id, dir) {
   Object.assign(getLocation(b.id), b);
 }
 
+// 改变位置的上级（调整层级）。newParentId=null 表示提升为顶层房间。
+// 防呆：不能移到自己、也不能移到自己的子孙下面（否则树成环、断裂）。
+export async function reparentLocation(id, newParentId) {
+  const loc = getLocation(id);
+  if (!loc) throw new Error('位置不存在');
+  newParentId = newParentId || null;
+  if (newParentId === id) throw new Error('不能移动到它自己');
+  if (newParentId === (loc.parentId || null)) return loc; // 没变化
+  if (newParentId && subtreeIds(id).has(newParentId)) {
+    throw new Error('不能移动到它自己的下级里');
+  }
+  if (newParentId && findChildByName(newParentId, loc.name)) {
+    throw new Error(`目标位置下已有同名的「${loc.name}」`);
+  }
+  const siblings = childrenOf(newParentId);
+  const rec = {
+    ...loc,
+    parentId: newParentId,
+    sortOrder: siblings.length ? Math.max(...siblings.map(s => s.sortOrder || 0)) + 1 : 1,
+  };
+  await db.put('locations', rec);
+  Object.assign(loc, rec);
+  await markDirty();
+  return loc;
+}
+
 // 删除保护：子树内还有物品或子位置则拒绝
 export async function deleteLocation(id) {
   const subs = childrenOf(id).length;
@@ -223,13 +250,41 @@ export async function addCategory(name, icon, iconPhotoId = null) {
   name = (name || '').trim();
   if (!name) throw new Error('名称不能为空');
   const rec = {
-    id: db.uuid(), name, icon: icon || '🏷️', iconPhotoId: iconPhotoId || null,
+    id: db.uuid(), name, icon: icon || CATEGORY_ICON_HINT[name] || '🏷️', iconPhotoId: iconPhotoId || null,
     sortOrder: store.categories.length ? Math.max(...store.categories.map(c => c.sortOrder || 0)) + 1 : 1,
   };
   await db.put('categories', rec);
   store.categories.push(rec);
   await markDirty();
   return rec;
+}
+
+// 常见分类名 → 默认 emoji（语音/自动分类新建分类时用）
+const CATEGORY_ICON_HINT = {
+  衣物: '👕', 鞋帽: '👟', 药品: '💊', 工具: '🔧', 文件证件: '📄',
+  电子数码: '🔌', 厨房: '🍳', 清洁: '🧹', 玩具: '🧸', 书籍: '📚',
+  母婴: '🍼', 杂物: '📦',
+};
+
+export function getCategoryByName(name) {
+  name = (name || '').trim();
+  if (!name) return null;
+  return store.categories.find(c => c.name === name) || null;
+}
+
+// 按分类名"有则复用、无则新建"，返回 { categoryId, created(bool) }
+export async function ensureCategoryByName(name) {
+  name = (name || '').trim();
+  if (!name) return { categoryId: null, created: false };
+  const existing = getCategoryByName(name);
+  if (existing) return { categoryId: existing.id, created: false };
+  const rec = await addCategory(name);
+  return { categoryId: rec.id, created: true };
+}
+
+// 根据物品名自动推断分类名（命中词库才返回，否则 null）
+export function autoCategoryName(itemName) {
+  return guessCategoryName(itemName);
 }
 export async function updateCategory(id, patch) {
   const cat = getCategory(id);
@@ -277,11 +332,22 @@ export function getItem(id) {
 
 export async function addItem(data) {
   const now = Date.now();
+  // 未指定分类时，按名字自动归类（命中词库才归；命中不了留空，不瞎猜）
+  let categoryId = data.categoryId || null;
+  let autoCategorized = null;
+  if (!categoryId && data.autoClassify !== false) {
+    const guess = guessCategoryName(data.name);
+    if (guess) {
+      const { categoryId: cid } = await ensureCategoryByName(guess);
+      categoryId = cid;
+      autoCategorized = guess;
+    }
+  }
   const rec = {
     id: db.uuid(),
     name: (data.name || '').trim(),
     locationId: data.locationId || null,
-    categoryId: data.categoryId || null,
+    categoryId,
     tags: (data.tags || []).map(t => t.trim()).filter(Boolean),
     quantity: Number.isFinite(+data.quantity) ? Math.max(0, Math.round(+data.quantity)) : 1,
     note: (data.note || '').trim(),
@@ -295,6 +361,8 @@ export async function addItem(data) {
   await touchRecentLocation(rec.locationId);
   await setMeta('lastLocationId', rec.locationId);
   await markDirty();
+  // 用 Object.defineProperty 挂个不可枚举字段，供界面提示"已自动归为X"，且不会被 toPlain 写进库
+  Object.defineProperty(rec, 'autoCategorized', { value: autoCategorized, enumerable: false });
   return rec;
 }
 

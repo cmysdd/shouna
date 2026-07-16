@@ -6,7 +6,10 @@
 // 解析后一律先展示"将要做什么"，用户确认才落库，避免听错/解析错乱建数据。
 
 import { parseVoiceCommand } from '../voice-parse.js';
-import { store, setMeta, ensureLocationPath, addItem } from '../store.js';
+import {
+  store, setMeta, ensureLocationPath, addItem,
+  ensureCategoryByName, reparentLocation, findChildByName, getLocation,
+} from '../store.js';
 import { toast } from '../ui.js';
 
 const { ref, computed, onMounted, onBeforeUnmount, nextTick } = Vue;
@@ -107,10 +110,33 @@ export default {
         return {
           ...op, ok: okName,
           label: '存放物品',
-          text: (op.name || '（缺物品名）') + '　放在　' + (op.path.join(' › ') || '（未指定位置）'),
+          text: (op.name || '（缺物品名）') + '　放在　' + (op.path.join(' › ') || '（未指定位置）')
+            + (op.category ? '　类别：' + op.category : ''),
+        };
+      }
+      if (op.type === 'move_location') {
+        // 预演：起点必须能在现有位置里定位到；终点不存在也没关系（执行时按名建/找）
+        const fromNode = resolveByPath(op.from);
+        const ok = !!fromNode;
+        const toText = op.to.length ? op.to.join(' › ') + ' 下面' : '顶层';
+        return {
+          ...op, ok, fromNode, label: '移动位置',
+          text: ok ? (op.from.join(' › ') + '　移到　' + toText)
+                   : ('找不到位置「' + op.from.join(' › ') + '」'),
         };
       }
       return { ...op, ok: false, label: '没听懂', text: op.raw || '' };
+    }
+
+    // 按名字路径在现有位置树里定位一个节点（找不到返回 null）
+    function resolveByPath(names) {
+      let parentId = null, node = null;
+      for (const name of names) {
+        node = findChildByName(parentId, name);
+        if (!node) return null;
+        parentId = node.id;
+      }
+      return node;
     }
 
     // 允许用户在确认前删掉某条误识别
@@ -120,7 +146,7 @@ export default {
       const list = ops.value.filter(o => o.ok);
       if (!list.length) { toast('没有可执行的操作'); return; }
       executing.value = true;
-      let newLoc = 0, newItem = 0, autoCreated = [];
+      let newLoc = 0, newItem = 0, moved = 0, autoCreated = [];
       try {
         for (const op of list) {
           if (op.type === 'new_location') {
@@ -134,13 +160,32 @@ export default {
               locationId = r.locationId;
               if (r.created.length) autoCreated.push(...r.created);
             }
-            await addItem({ name: op.name, locationId });
+            // 说了类别 → 用该类别（没有就新建）；没说 → 交给 addItem 按名字自动归类
+            let categoryId = null;
+            if (op.category) {
+              const r = await ensureCategoryByName(op.category);
+              categoryId = r.categoryId;
+            }
+            await addItem({ name: op.name, locationId, categoryId });
             newItem++;
+          } else if (op.type === 'move_location') {
+            const fromNode = op.fromNode || resolveByPath(op.from);
+            if (!fromNode) continue;
+            // 终点：按名字路径"有则用、无则建"；空=顶层
+            let newParentId = null;
+            if (op.to.length) {
+              const r = await ensureLocationPath(op.to);
+              newParentId = r.locationId;
+              if (r.created.length) autoCreated.push(...r.created);
+            }
+            await reparentLocation(fromNode.id, newParentId);
+            moved++;
           }
         }
         const bits = [];
         if (newItem) bits.push(`记录 ${newItem} 件物品`);
         if (newLoc) bits.push(`新建 ${newLoc} 个位置`);
+        if (moved) bits.push(`移动 ${moved} 个位置`);
         toast('完成：' + (bits.join('，') || '无变化'), { duration: 3000 });
         emit('done');
       } catch (e) {
@@ -178,8 +223,9 @@ export default {
             <div class="voice-examples">
               可以这样说（也可以打字）：<br>
               「新建主卧和次卧、厨房」<br>
-              「在主卧下面新建衣柜和床头柜」<br>
-              「把黄衣服放在次卧衣柜里」
+              「把电视放在客厅，类别是电子数码」<br>
+              「把黄衣服放在次卧衣柜里」<br>
+              「把厕所移到卫生间下面」
             </div>
 
             <textarea ref="taInput" v-model="text" class="input voice-textarea" rows="3"

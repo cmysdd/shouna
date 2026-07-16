@@ -1,8 +1,8 @@
-// locations.js — 位置浏览与管理：钻取式（面包屑 + 子位置 + 本层物品），管理态增删改排序
+// locations.js — 位置浏览与管理：两种视图（树形全景图 / 钻取列表），管理态可增删改、调序、改层级
 
 import {
-  store, getLocation, childrenOf, locationPath, itemsAt, itemCountInSubtree,
-  addLocation, renameLocation, moveLocation, deleteLocation,
+  store, setMeta, getLocation, childrenOf, locationPath, itemsAt, itemCountInSubtree, locationPathText,
+  addLocation, renameLocation, moveLocation, deleteLocation, reparentLocation, subtreeIds,
   COMMON_ROOMS, createRooms,
 } from '../store.js';
 import { toast, confirmDialog } from '../ui.js';
@@ -14,6 +14,15 @@ const { ref, computed, reactive } = Vue;
 export default {
   name: 'LocationsView',
   setup() {
+    // 视图模式：tree（默认，树形全景）| list（钻取列表）。持久化，避免钻取导致组件重建后重置。
+    const viewMode = ref(store.meta.locViewMode || 'tree');
+    function setView(mode) {
+      viewMode.value = mode;
+      setMeta('locViewMode', mode);
+    }
+    const expanded = reactive({}); // 树形展开状态 { [id]: true }
+    function toggleExpand(id) { expanded[id] = !expanded[id]; }
+
     const currentId = computed(() => route.params.id || null);
     const current = computed(() => currentId.value ? getLocation(currentId.value) : null);
     const children = computed(() => childrenOf(currentId.value));
@@ -26,12 +35,16 @@ export default {
     const newName = ref('');
     const renaming = reactive({ id: null, name: '' });
 
+    // 移动位置：选中要移动的节点，打开位置选择器挑新上级
+    const movingId = ref(null);
+    const showMovePicker = computed(() => movingId.value !== null);
+
     // 路由参数指向已删除的位置时回根
     if (route.params.id && !getLocation(route.params.id)) {
       router.replace('/locations');
     }
 
-    const isEmptyRoot = computed(() => !currentId.value && store.locations.length === 0);
+    const isEmptyRoot = computed(() => store.locations.length === 0);
     const roomPick = reactive(Object.fromEntries(COMMON_ROOMS.map(r => [r, ['客厅', '卧室', '厨房', '卫生间'].includes(r)])));
 
     async function quickCreateRooms() {
@@ -44,14 +57,35 @@ export default {
     function drill(loc) { router.push('/locations/' + loc.id); }
     function goCrumb(loc) { router.push(loc ? '/locations/' + loc.id : '/locations'); }
 
-    async function createSub() {
+    // 树形里点节点名：非管理态钻进去看，管理态展开/收起
+    function onTreeTap(loc) {
+      if (manage.value) toggleExpand(loc.id);
+      else router.push('/locations/' + loc.id);
+    }
+
+    async function createSub(parentId) {
       const name = newName.value.trim();
       if (!name) { adding.value = false; return; }
       try {
-        await addLocation(currentId.value, name);
+        await addLocation(parentId, name);
         newName.value = '';
         adding.value = false;
         toast(`已创建「${name}」`);
+      } catch (e) { toast(e.message || '创建失败', { type: 'error' }); }
+    }
+
+    // 树形/列表通用：给某节点加子位置（用 prompt 式行内输入太碎，这里用 confirm 输入弹层替代——简单起见用浏览器无关的行内提示）
+    const addingUnder = ref(null); // 正在给哪个节点加子位置
+    const addUnderName = ref('');
+    function startAddUnder(loc) { addingUnder.value = loc ? loc.id : null; addUnderName.value = ''; }
+    async function confirmAddUnder() {
+      const name = addUnderName.value.trim();
+      if (!name) { addingUnder.value = false; return; }
+      try {
+        await addLocation(addingUnder.value, name);
+        toast(`已创建「${name}」`);
+        if (addingUnder.value) expanded[addingUnder.value] = true;
+        addingUnder.value = null; addUnderName.value = '';
       } catch (e) { toast(e.message || '创建失败', { type: 'error' }); }
     }
 
@@ -61,9 +95,23 @@ export default {
       renaming.id = null;
     }
 
+    // —— 移动位置层级 ——
+    function startMove(loc) { movingId.value = loc.id; }
+    async function onMovePick(newParentId) {
+      const id = movingId.value;
+      movingId.value = null;
+      if (!id) return;
+      try {
+        await reparentLocation(id, newParentId);
+        const to = newParentId ? locationPathText(newParentId) : '顶层';
+        toast(`已移动到 ${to}`);
+        if (newParentId) expanded[newParentId] = true;
+      } catch (e) { toast(e.message || '移动失败', { type: 'error', duration: 3000 }); }
+    }
+    function cancelMove() { movingId.value = null; }
+
     async function remove(loc) {
       try {
-        // 先试探删除保护，再弹确认
         const subs = childrenOf(loc.id).length;
         const count = itemCountInSubtree(loc.id);
         if (subs > 0 || count > 0) {
@@ -71,9 +119,7 @@ export default {
           return;
         }
         const ok = await confirmDialog({
-          title: '删除位置',
-          message: `确定删除「${loc.name}」吗？`,
-          okText: '删除', danger: true,
+          title: '删除位置', message: `确定删除「${loc.name}」吗？`, okText: '删除', danger: true,
         });
         if (!ok) return;
         await deleteLocation(loc.id);
@@ -82,30 +128,35 @@ export default {
     }
 
     return {
+      viewMode, setView, expanded, toggleExpand,
       currentId, current, children, crumbs, hereItems,
       manage, adding, newName, renaming, isEmptyRoot, roomPick,
       COMMON_ROOMS, quickCreateRooms,
-      drill, goCrumb, createSub, startRename, confirmRename, remove,
+      addingUnder, addUnderName, startAddUnder, confirmAddUnder,
+      movingId, showMovePicker, startMove, onMovePick, cancelMove,
+      drill, goCrumb, onTreeTap, createSub, startRename, confirmRename, remove,
       move: (loc, dir) => moveLocation(loc.id, dir),
       countIn: itemCountInSubtree,
+      pathText: locationPathText,
       goBack: () => router.back('/locations'),
     };
   },
   template: `
     <div class="view view-locations">
       <div class="view-header">
-        <button v-if="currentId" class="btn-text" @click="goBack">‹ 返回</button>
+        <button v-if="currentId && viewMode==='list'" class="btn-text" @click="goBack">‹ 返回</button>
         <span v-else class="header-spacer"></span>
-        <div class="view-title">{{ current ? current.name : '位置' }}</div>
+        <div class="view-title">{{ (viewMode==='list' && current) ? current.name : '位置' }}</div>
         <button class="btn-text" @click="manage = !manage">{{ manage ? '完成' : '管理' }}</button>
       </div>
 
-      <div v-if="crumbs.length" class="crumbs">
-        <span class="crumb" @click="goCrumb(null)">全部</span>
-        <template v-for="c in crumbs" :key="c.id">
-          <span class="crumb-sep">›</span>
-          <span class="crumb" :class="{ 'crumb-cur': c.id === currentId }" @click="goCrumb(c)">{{ c.name }}</span>
-        </template>
+      <!-- 视图切换 + 提示 -->
+      <div v-if="!isEmptyRoot" class="loc-viewbar">
+        <div class="seg">
+          <button class="seg-btn" :class="{ 'seg-on': viewMode==='tree' }" @click="setView('tree')">🗂️ 全景图</button>
+          <button class="seg-btn" :class="{ 'seg-on': viewMode==='list' }" @click="setView('list')">📂 逐层看</button>
+        </div>
+        <span v-if="manage" class="loc-manage-hint">管理中：可加子位置、移动层级、改名、删除</span>
       </div>
 
       <!-- 首次使用：一键创建常用房间 -->
@@ -120,7 +171,45 @@ export default {
         <button class="btn-primary btn-lg" @click="quickCreateRooms">一键创建</button>
       </div>
 
+      <!-- ===== 树形全景视图 ===== -->
+      <template v-else-if="viewMode==='tree'">
+        <div class="tree-wrap">
+          <location-tree :parent-id="null" :depth="0" :expanded="expanded" :manage="manage"
+            @toggle="toggleExpand" @tap="onTreeTap"
+            @add="startAddUnder" @move="startMove" @rename="startRename" @remove="remove" />
+        </div>
+
+        <!-- 行内：给某节点加子位置 -->
+        <div v-if="addingUnder !== null" class="tree-add-inline">
+          <input v-model="addUnderName" class="input" placeholder="子位置名，如：第二个抽屉"
+                 @keydown.enter="confirmAddUnder" />
+          <button class="btn-mini btn-primary" @click="confirmAddUnder">创建</button>
+          <button class="btn-mini" @click="addingUnder=null">取消</button>
+        </div>
+
+        <!-- 顶层加房间 -->
+        <div v-if="manage && addingUnder===null" class="picker-add">
+          <button class="btn-text btn-add" @click="startAddUnder(null)">＋ 添加房间</button>
+        </div>
+
+        <!-- 行内改名 -->
+        <div v-if="renaming.id" class="tree-add-inline">
+          <input v-model="renaming.name" class="input" placeholder="新名称" @keydown.enter="confirmRename" />
+          <button class="btn-mini btn-primary" @click="confirmRename">确定</button>
+          <button class="btn-mini" @click="renaming.id=null">取消</button>
+        </div>
+      </template>
+
+      <!-- ===== 钻取列表视图 ===== -->
       <template v-else>
+        <div v-if="crumbs.length" class="crumbs">
+          <span class="crumb" @click="goCrumb(null)">全部</span>
+          <template v-for="c in crumbs" :key="c.id">
+            <span class="crumb-sep">›</span>
+            <span class="crumb" :class="{ 'crumb-cur': c.id === currentId }" @click="goCrumb(c)">{{ c.name }}</span>
+          </template>
+        </div>
+
         <div class="loc-list">
           <div v-for="c in children" :key="c.id" class="loc-row">
             <template v-if="renaming.id === c.id">
@@ -135,8 +224,9 @@ export default {
               <div v-if="manage" class="loc-tools">
                 <button class="btn-mini" @click.stop="move(c, -1)">↑</button>
                 <button class="btn-mini" @click.stop="move(c, 1)">↓</button>
+                <button class="btn-mini" @click.stop="startMove(c)">移动</button>
                 <button class="btn-mini" @click.stop="startRename(c)">改名</button>
-                <button class="btn-mini btn-danger-mini" @click.stop="remove(c)">删除</button>
+                <button class="btn-mini btn-danger-mini" @click.stop="remove(c)">删</button>
               </div>
             </template>
           </div>
@@ -144,8 +234,8 @@ export default {
           <div class="picker-add">
             <template v-if="adding">
               <input v-model="newName" type="text" class="input"
-                     :placeholder="current ? '如：第二个抽屉' : '如：卧室'" @keydown.enter="createSub" />
-              <button class="btn-mini btn-primary" @click="createSub">创建</button>
+                     :placeholder="current ? '如：第二个抽屉' : '如：卧室'" @keydown.enter="createSub(currentId)" />
+              <button class="btn-mini btn-primary" @click="createSub(currentId)">创建</button>
             </template>
             <button v-else class="btn-text btn-add" @click="adding = true">
               ＋ {{ current ? '添加子位置' : '添加房间' }}
@@ -161,6 +251,9 @@ export default {
           这里还没有物品。添加物品时选择这个位置即可。
         </div>
       </template>
+
+      <!-- 移动位置：选新上级 -->
+      <location-picker v-if="showMovePicker" @select="onMovePick" @close="cancelMove" />
     </div>
   `,
 };

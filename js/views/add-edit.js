@@ -116,7 +116,9 @@ export default {
         } else {
           const rec = await addItem({ ...draft, photoIds });
           pending.delete(draft.photoId);
-          toast(rec.locationId ? `已存入 ${locationPathText(rec.locationId)}` : '已保存（未指定位置）');
+          const where = rec.locationId ? `已存入 ${locationPathText(rec.locationId)}` : '已保存（未指定位置）';
+          toast(rec.autoCategorized ? `${where}（自动归为「${rec.autoCategorized}」）` : where,
+            { duration: rec.autoCategorized ? 2600 : 2200 });
           // 连续录入：保留位置和分类，清空其余
           draft.name = '';
           draft.photoId = null;

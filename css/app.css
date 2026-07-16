@@ -312,6 +312,27 @@ textarea.input { resize: vertical; }
 .loc-empty-hint { color: var(--text-mute); font-size: 14px; text-align: center; padding: 20px; }
 .section-label { font-size: 13px; color: var(--text-sub); font-weight: 600; margin: 8px 2px; }
 
+/* ---- 位置视图切换条 ---- */
+.loc-viewbar { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; flex-wrap: wrap; }
+.seg { display: inline-flex; background: var(--border); border-radius: 10px; padding: 3px; }
+.seg-btn { padding: 6px 12px; border-radius: 8px; font-size: 14px; color: var(--text-sub); }
+.seg-on { background: var(--card); color: var(--green); font-weight: 600; box-shadow: var(--shadow); }
+.loc-manage-hint { color: var(--text-mute); font-size: 12px; }
+
+/* ---- 位置树形全景 ---- */
+.tree-wrap { background: var(--card); border-radius: var(--radius); padding: 6px 4px; box-shadow: var(--shadow); margin-bottom: 12px; overflow-x: auto; }
+.tree-node { }
+.tree-row { display: flex; align-items: center; gap: 4px; padding: 7px 6px; border-radius: 8px; min-height: 40px; }
+.tree-row-active { background: var(--green-light); }
+.tree-toggle { width: 24px; height: 24px; flex-shrink: 0; color: var(--text-sub); font-size: 13px; border-radius: 6px; }
+.tree-toggle-leaf { color: var(--text-mute); opacity: .4; }
+.tree-name { flex: 1; font-weight: 500; white-space: nowrap; display: flex; align-items: center; gap: 6px; min-width: 0; }
+.tree-count { background: var(--green-light); color: var(--green-dark); border-radius: 10px; padding: 0 7px; font-size: 12px; font-weight: 600; }
+.tree-tools { display: flex; gap: 3px; flex-shrink: 0; }
+.tree-tools .btn-mini { padding: 5px 7px; font-size: 13px; }
+.tree-add-inline { display: flex; gap: 6px; align-items: center; margin-bottom: 12px; }
+.tree-add-inline .input { flex: 1; }
+
 .picker-add { display: flex; gap: 8px; align-items: center; padding: 4px 0; }
 .picker-add .input { flex: 1; }
 
@@ -403,6 +424,7 @@ textarea.input { resize: vertical; }
   background: var(--green-light); color: var(--green-dark); font-weight: 600;
 }
 .voice-op-tag.put_item { background: var(--info-bg); color: var(--info-text); }
+.voice-op-tag.move_location { background: var(--warn-bg); color: var(--warn-text); }
 .voice-op-text { font-size: 15px; word-break: break-all; }
 .voice-op-del { color: var(--text-mute); font-size: 20px; padding: 0 4px; flex-shrink: 0; }
 .voice-note { color: var(--text-sub); font-size: 13px; line-height: 1.6; }

@@ -10,9 +10,40 @@
 // —— 触发词表 ——
 const VERB_PUT = ['放在', '放到', '放进', '收在', '收到', '存在', '存到', '放', '收', '存'];
 const VERB_NEW = ['新建', '新增', '添加', '创建', '加一个', '加个', '建一个', '建个', '加', '建'];
+const VERB_MOVE = ['移到', '移动到', '移进', '挪到', '挪进', '移', '挪'];  // 把A移到B下面
 const UNDER = ['下面', '里面', '底下', '下', '里', '中'];       // "在A下面/里"
 const NUM_WORDS = ['一个', '一', '个', '只', '把', '条', '张', '瓶', '盒', '包', '袋', '副', '双', '件'];
 const SPLIT_RE = /[，,。.；;\n]|然后|接着|还有|再把|再放|再建|再新建|另外/;
+// 类别短语引导词：类别是电子数码 / 分类为工具 / 归类到药品 / 属于衣物
+const CAT_LEAD = ['类别是', '类别为', '类别', '分类是', '分类为', '分类', '归类到', '归类为', '归类', '归到', '归为', '属于', '算', '是'];
+
+// 从一段文字里抽出末尾的"类别短语"，返回 { rest, category }
+// 例："电视 类别是电子数码" → { rest:'电视', category:'电子数码' }；无则 category=null
+function extractCategory(seg) {
+  let s = (seg || '').trim();
+  // 找最靠后的一个引导词，且其后是分类名（避免把"是"误伤，只在明确引导词时切）
+  for (const lead of ['类别是', '类别为', '类别', '分类是', '分类为', '分类', '归类到', '归类为', '归类', '归到', '归为', '属于']) {
+    const i = s.lastIndexOf(lead);
+    if (i >= 0) {
+      const cat = s.slice(i + lead.length).trim().replace(/[的了吧呢啊]$/,'').trim();
+      const rest = s.slice(0, i).trim();
+      if (cat) return { rest, category: cat };
+    }
+  }
+  return { rest: s, category: null };
+}
+
+// 判断整段是不是"纯类别声明"（作为独立子句出现，如"…，类别是电子数码"）
+function asCategoryOnly(seg) {
+  const s = (seg || '').trim();
+  for (const lead of ['类别是', '类别为', '类别', '分类是', '分类为', '分类', '归类到', '归类为', '归类', '归到', '归为', '属于']) {
+    if (s.startsWith(lead)) {
+      const cat = s.slice(lead.length).trim().replace(/[的了吧呢啊]$/,'').trim();
+      if (cat) return cat;
+    }
+  }
+  return null;
+}
 
 function stripLead(s, words) {
   s = s.trim();
@@ -83,6 +114,13 @@ function parseClause(clause) {
   if (!s) return [];
   s = stripLead(s, ['我', '请', '帮我', '给我', '想', '要', '把', '将']);
 
+  // —— 移动位置层级：把A移到B下面 ——（含"移动/挪"，且带明确的移动动词，优先识别）
+  const moveIdx = firstIndexOf(s, VERB_MOVE);
+  if (moveIdx >= 0 && hasThingBefore(s, moveIdx)) {
+    const m = parseMove(s, moveIdx);
+    if (m) return [m];
+  }
+
   // —— 判断是不是"新建位置" ——
   // 形态A: "在X下面新建Y" / "X里新建Y"
   // 形态B: "新建X" / "新建一个X" / "新建X和Y、Z"
@@ -102,6 +140,28 @@ function parseClause(clause) {
     return parsePut(s, putIdx);
   }
   return [{ type: 'unknown', raw: clause.trim() }];
+}
+
+// —— 移动位置：把A移到B下面 / 把厕所移到卫生间下面 / 把X移到顶层 ——
+function parseMove(s, moveIdx) {
+  const verb = matchedWordAt(s, moveIdx, VERB_MOVE);
+  let from = s.slice(0, moveIdx).trim();
+  from = stripLead(from, ['把', '将']);
+  from = stripTrail(from, ['呢']);
+  let to = s.slice(moveIdx + verb.length).trim();
+  to = stripLead(to, ['到', '进', '在']);
+  to = stripTrail(to, ['下面', '里面', '底下', '下', '里', '中', '这里', '吧', '哦', '啊', '呗', '了']);
+  if (!from) return null;
+  // "移到顶层/最外面/根目录" → 提升为顶层房间
+  const toTop = /^(顶层|最外面|最外层|根目录|外面|一级|第一层)$/.test(to);
+  const fromNames = splitPathNames(from);
+  const toNames = toTop ? [] : splitPathNames(to);
+  return {
+    type: 'move_location',
+    from: fromNames,       // 要移动的位置（按名字路径定位）
+    to: toNames,           // 新的上级（空数组=移到顶层）
+    display: (fromNames.join(' › ') || '?') + ' ⇒ ' + (toNames.length ? toNames.join(' › ') + ' 下' : '顶层'),
+  };
 }
 
 function firstIndexOf(s, words) {
@@ -155,8 +215,12 @@ function parsePut(s, putIdx) {
 
   let where = s.slice(putIdx + verb.length).trim();
   where = stripLead(where, ['在', '到', '进', '了']);
+  // 位置里可能跟着类别短语（无逗号连读："放客厅类别是电子数码"）
+  const catFromWhere = extractCategory(where);
+  where = catFromWhere.rest;
   where = stripTrail(where, ['里面', '里', '中', '内', '吧', '哦', '啊', '呗', '了', '中的']);
   const path = splitPathNames(where);
+  const category = catFromWhere.category || null;
 
   const names = thing.split(CONJ_ITEM_RE).map(t => t.trim()).filter(Boolean);
   if (!names.length) names.push('');   // 没说物品名：保留一条空名操作，交给界面提示补
@@ -164,7 +228,9 @@ function parsePut(s, putIdx) {
     type: 'put_item',
     name,
     path,
-    display: (name || '（未命名物品）') + ' → ' + (path.join(' › ') || '（未指定位置）'),
+    category,
+    display: (name || '（未命名物品）') + ' → ' + (path.join(' › ') || '（未指定位置）')
+      + (category ? '（' + category + '）' : ''),
   }));
 }
 
@@ -177,6 +243,20 @@ export function parseVoiceCommand(text) {
   const clauses = raw.split(SPLIT_RE).map(c => c.trim()).filter(Boolean);
   const ops = [];
   for (const c of clauses) {
+    // 独立的"类别是X"子句 → 附加到前面最近的存放物品操作上（可覆盖并列的多件）
+    const catOnly = asCategoryOnly(c);
+    if (catOnly && ops.length) {
+      // 把紧邻的、还没指定类别的 put_item 都标上（处理"把A和B放客厅，类别是电子数码"）
+      for (let i = ops.length - 1; i >= 0; i--) {
+        if (ops[i].type !== 'put_item') break;
+        if (!ops[i].category) {
+          ops[i].category = catOnly;
+          ops[i].display = (ops[i].name || '（未命名物品）') + ' → '
+            + (ops[i].path.join(' › ') || '（未指定位置）') + '（' + catOnly + '）';
+        }
+      }
+      continue;
+    }
     for (const op of parseClause(c)) {
       if (op.type === 'unknown' && ops.length) {
         const prev = ops[ops.length - 1];
@@ -191,7 +271,7 @@ export function parseVoiceCommand(text) {
         if (prev.type === 'put_item' && cont) {
           // 续接存放：同一位置再放一件（"把伞放在玄关，还有雨衣"）
           ops.push({
-            type: 'put_item', name: cont, path: prev.path,
+            type: 'put_item', name: cont, path: prev.path, category: null,
             display: cont + ' → ' + (prev.path.join(' › ') || '（未指定位置）'),
           });
           continue;

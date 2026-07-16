@@ -12,6 +12,7 @@ import TagInput from './components/tag-input.js';
 import LocationPicker from './components/location-picker.js';
 import CategoryIcon from './components/category-icon.js';
 import VoiceInput from './components/voice-input.js';
+import LocationTree from './components/location-tree.js';
 
 import HomeView from './views/home.js';
 import AddEditView from './views/add-edit.js';
@@ -165,6 +166,7 @@ app.component('tag-input', TagInput);
 app.component('location-picker', LocationPicker);
 app.component('category-icon', CategoryIcon);
 app.component('voice-input', VoiceInput);
+app.component('location-tree', LocationTree);
 
 async function boot() {
   initRouter();
