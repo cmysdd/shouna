@@ -77,15 +77,15 @@ function splitRunOnLocation(seg) {
   return [seg];
 }
 
-// 解析单条子句
+// 解析单条子句，返回操作数组（并列说法一条子句可产出多条操作）
 function parseClause(clause) {
   let s = clause.trim();
-  if (!s) return null;
+  if (!s) return [];
   s = stripLead(s, ['我', '请', '帮我', '给我', '想', '要', '把', '将']);
 
   // —— 判断是不是"新建位置" ——
   // 形态A: "在X下面新建Y" / "X里新建Y"
-  // 形态B: "新建X" / "新建一个X"
+  // 形态B: "新建X" / "新建一个X" / "新建X和Y、Z"
   const newIdx = firstIndexOf(s, VERB_NEW);
   const putIdx = firstIndexOf(s, VERB_PUT);
 
@@ -101,7 +101,7 @@ function parseClause(clause) {
     // "放在主卧衣柜" 前面没写物品名 —— 当作只指定位置的存放（物品名留空，交给界面补）
     return parsePut(s, putIdx);
   }
-  return { type: 'unknown', raw: clause.trim() };
+  return [{ type: 'unknown', raw: clause.trim() }];
 }
 
 function firstIndexOf(s, words) {
@@ -122,27 +122,31 @@ function hasThingBefore(s, idx) {
   return before.length > 0;
 }
 
-// —— 新建位置 ——
+// —— 新建位置 ——（支持并列："新建主卧和次卧、厨房" → 多条；"在客厅新建电视柜和茶几" → 父级共用）
+const CONJ_NEW_RE = /和|与|跟|以及|还有|、|\s+/;   // 新建目标可按空格切（听写常在停顿处插空格）
+const CONJ_ITEM_RE = /和|与|跟|以及|还有|、/;      // 物品名不按空格切，避免误拆名字
+
 function parseNew(s, newIdx) {
   const before = s.slice(0, newIdx).trim();      // 可能是 "在主卧下面"
   const verb = matchedWordAt(s, newIdx, VERB_NEW);
-  let after = s.slice(newIdx + verb.length).trim(); // 可能是 "一个衣柜"
-  after = stripQuantifier(after);
-  const target = stripTrail(after, ['吧', '哦', '啊', '呗']);
+  const after = s.slice(newIdx + verb.length).trim(); // 可能是 "一个衣柜" / "主卧和次卧、厨房"
 
   // 父级：before 去掉"在""下面/里"
   let parentPart = stripLead(before, ['在']);
   parentPart = stripTrail(parentPart, UNDER);
   const parentNames = splitPathNames(parentPart);
 
-  if (!target) return { type: 'unknown', raw: s };
-  // 完整层级 = 父路径 + 目标名（目标自身也可能是 "主卧的衣柜"）
-  const targetNames = splitPathNames(target);
-  const path = [...parentNames, ...targetNames];
-  return { type: 'new_location', path, display: path.join(' › ') };
+  const targets = after.split(CONJ_NEW_RE)
+    .map(t => stripQuantifier(stripTrail(t.trim(), ['吧', '哦', '啊', '呗'])))
+    .filter(Boolean);
+  if (!targets.length) return [{ type: 'unknown', raw: s }];
+  return targets.map(target => {
+    const path = [...parentNames, ...splitPathNames(target)];
+    return { type: 'new_location', path, display: path.join(' › ') };
+  });
 }
 
-// —— 存放物品 ——
+// —— 存放物品 ——（支持并列："把黄衣服和蓝裤子放在主卧衣柜" → 两件、同一位置）
 function parsePut(s, putIdx) {
   const verb = matchedWordAt(s, putIdx, VERB_PUT);
   let thing = s.slice(0, putIdx).trim();
@@ -154,23 +158,47 @@ function parsePut(s, putIdx) {
   where = stripTrail(where, ['里面', '里', '中', '内', '吧', '哦', '啊', '呗', '了', '中的']);
   const path = splitPathNames(where);
 
-  return {
+  const names = thing.split(CONJ_ITEM_RE).map(t => t.trim()).filter(Boolean);
+  if (!names.length) names.push('');   // 没说物品名：保留一条空名操作，交给界面提示补
+  return names.map(name => ({
     type: 'put_item',
-    name: thing,
+    name,
     path,
-    display: (thing || '（未命名物品）') + ' → ' + (path.join(' › ') || '（未指定位置）'),
-  };
+    display: (name || '（未命名物品）') + ' → ' + (path.join(' › ') || '（未指定位置）'),
+  }));
 }
 
 // —— 主入口：一句话 → 操作数组 ——
+// 「续接」处理：像"新建主卧和次卧还有厨房"会被 SPLIT_RE 在"还有"处切开，
+// 后半段"厨房"没有动词——若前一条操作是新建位置/存放物品，就顺着它的意图续接。
 export function parseVoiceCommand(text) {
   const raw = (text || '').trim();
   if (!raw) return [];
   const clauses = raw.split(SPLIT_RE).map(c => c.trim()).filter(Boolean);
   const ops = [];
   for (const c of clauses) {
-    const op = parseClause(c);
-    if (op) ops.push(op);
+    for (const op of parseClause(c)) {
+      if (op.type === 'unknown' && ops.length) {
+        const prev = ops[ops.length - 1];
+        const cont = stripQuantifier(op.raw);
+        if (prev.type === 'new_location' && cont) {
+          // 续接新建：沿用上一条的父级（"在主卧新建衣柜，还有床头柜" → 主卧›床头柜）
+          const parent = prev.path.slice(0, -1);
+          const path = [...parent, ...splitPathNames(cont)];
+          ops.push({ type: 'new_location', path, display: path.join(' › ') });
+          continue;
+        }
+        if (prev.type === 'put_item' && cont) {
+          // 续接存放：同一位置再放一件（"把伞放在玄关，还有雨衣"）
+          ops.push({
+            type: 'put_item', name: cont, path: prev.path,
+            display: cont + ' → ' + (prev.path.join(' › ') || '（未指定位置）'),
+          });
+          continue;
+        }
+      }
+      ops.push(op);
+    }
   }
   return ops;
 }

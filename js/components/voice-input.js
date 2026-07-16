@@ -6,10 +6,10 @@
 // 解析后一律先展示"将要做什么"，用户确认才落库，避免听错/解析错乱建数据。
 
 import { parseVoiceCommand } from '../voice-parse.js';
-import { ensureLocationPath, addItem } from '../store.js';
+import { store, setMeta, ensureLocationPath, addItem } from '../store.js';
 import { toast } from '../ui.js';
 
-const { ref, reactive, computed, onBeforeUnmount, nextTick } = Vue;
+const { ref, computed, onMounted, onBeforeUnmount, nextTick } = Vue;
 
 function speechSupported() {
   return typeof window !== 'undefined' &&
@@ -26,11 +26,24 @@ export default {
     const parsed = ref(false);    // 是否已解析（决定显示"确认清单"还是"输入区"）
     const executing = ref(false);
     const taInput = ref(null);
-    const canSpeak = speechSupported();
+    // 网页语音在国内常不可用；一旦失败就记住（meta.speechBroken），此后不再显示该按钮
+    const canSpeak = computed(() => !!speechSupported() && store.meta.speechBroken !== true);
     let recog = null;
 
+    async function focusTextarea() {
+      await nextTick();
+      if (taInput.value) taInput.value.focus();
+    }
+
+    // 网页语音彻底不可用（网络/服务原因）：记住并引导用键盘话筒
+    async function markSpeechBroken() {
+      await setMeta('speechBroken', true);
+      toast('这台设备的网页语音用不了（很常见）。请点输入框，用键盘上的 🎤 说话', { duration: 4000 });
+      focusTextarea();
+    }
+
     function startSpeech() {
-      if (!canSpeak) { toast('这台设备不支持一键语音，请点输入框用键盘的🎤说话', { duration: 3000 }); return; }
+      if (!canSpeak.value) { focusTextarea(); return; }
       try {
         const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
         recog = new SR();
@@ -49,17 +62,23 @@ export default {
         };
         recog.onerror = (e) => {
           listening.value = false;
-          const msg = e.error === 'not-allowed'
-            ? '麦克风被禁用了，请在浏览器里允许麦克风，或改用键盘的🎤'
-            : '语音识别不可用，请点输入框用键盘的🎤说话，或直接打字';
-          toast(msg, { duration: 3500 });
+          if (e.error === 'not-allowed') {
+            // 权限问题不算设备不支持，不永久隐藏
+            toast('麦克风被禁用了。可在浏览器设置里允许，或点输入框用键盘的 🎤', { duration: 3500 });
+            focusTextarea();
+          } else if (e.error === 'aborted' || e.error === 'no-speech') {
+            // 用户主动停止/没说话，不提示
+          } else {
+            // network / service-not-allowed / language-not-supported 等：这台设备就是用不了
+            markSpeechBroken();
+          }
         };
         recog.onend = () => { listening.value = false; };
         recog.start();
         listening.value = true;
       } catch (err) {
         listening.value = false;
-        toast('无法启动语音，请改用键盘的🎤或直接打字', { duration: 3000 });
+        markSpeechBroken();
       }
     }
     function stopSpeech() {
@@ -132,14 +151,15 @@ export default {
     }
 
     function backToEdit() { parsed.value = false; }
-    async function focusText() { await nextTick(); if (taInput.value) taInput.value.focus(); }
 
+    // 打开面板时：没有可用的一键语音就直接聚焦输入框，方便立刻用键盘话筒
+    onMounted(() => { if (!canSpeak.value) focusTextarea(); });
     onBeforeUnmount(stopSpeech);
 
     return {
       text, listening, ops, parsed, executing, taInput, canSpeak,
       startSpeech, stopSpeech, doParse, removeOp, confirmExecute,
-      backToEdit, focusText,
+      backToEdit,
       emitClose: () => emit('close'),
     };
   },
@@ -157,7 +177,8 @@ export default {
           <template v-if="!parsed">
             <div class="voice-examples">
               可以这样说（也可以打字）：<br>
-              「新建一个主卧，在主卧下面新建衣柜」<br>
+              「新建主卧和次卧、厨房」<br>
+              「在主卧下面新建衣柜和床头柜」<br>
               「把黄衣服放在次卧衣柜里」
             </div>
 
