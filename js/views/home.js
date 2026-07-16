@@ -42,9 +42,12 @@ export default {
 
     const showInstallHint = computed(() => env.isIOS && !env.isStandalone && !store.meta.hideInstallHint);
 
+    const showVoice = ref(false);
+
     return {
       qInput, results, activeCat, hasFilter, homeFilters, totalCount,
       resetFilters, backupReminder, showInstallHint,
+      showVoice,
       dismissInstallHint: () => setMeta('hideInstallHint', true),
       goAdd: () => router.push('/add'),
       goSettings: () => router.push('/settings'),
@@ -54,11 +57,14 @@ export default {
   template: `
     <div class="view view-home">
       <div class="home-search">
-        <div class="search-box">
-          <span class="search-icon">🔍</span>
-          <input v-model="qInput" type="search" class="search-input"
-                 placeholder="搜索物品名、标签、位置…" enterkeyhint="search" />
-          <button v-if="qInput" class="search-clear" @click="qInput=''">×</button>
+        <div class="search-row">
+          <div class="search-box">
+            <span class="search-icon">🔍</span>
+            <input v-model="qInput" type="search" class="search-input"
+                   placeholder="搜索物品名、标签、位置…" enterkeyhint="search" />
+            <button v-if="qInput" class="search-clear" @click="qInput=''">×</button>
+          </div>
+          <button class="voice-entry" @click="showVoice = true" title="语音记录">🎤</button>
         </div>
         <div v-if="hasFilter" class="active-filters">
           <span v-if="activeCat" class="chip chip-on" @click="homeFilters.categoryId=null">
@@ -99,6 +105,8 @@ export default {
         <div class="list-count">{{ results.length }} 件物品</div>
         <item-card v-for="it in results" :key="it.id" :item="it" />
       </div>
+
+      <voice-input v-if="showVoice" @close="showVoice = false" @done="showVoice = false" />
     </div>
   `,
 };

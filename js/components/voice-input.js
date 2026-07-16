@@ -1,0 +1,204 @@
+// voice-input.js — 语音/文字快速录入：听写取文字 → 解析 → 确认清单 → 批量执行
+//
+// 语音来源两条路，自动降级：
+//   1) 浏览器 Web Speech API（webkitSpeechRecognition）—— iOS Safari 部分支持；国内安卓多不可用
+//   2) 文字兜底：用户点输入框，用【手机键盘上的麦克风🎤】说话（系统听写，最稳），或直接打字
+// 解析后一律先展示"将要做什么"，用户确认才落库，避免听错/解析错乱建数据。
+
+import { parseVoiceCommand } from '../voice-parse.js';
+import { ensureLocationPath, addItem } from '../store.js';
+import { toast } from '../ui.js';
+
+const { ref, reactive, computed, onBeforeUnmount, nextTick } = Vue;
+
+function speechSupported() {
+  return typeof window !== 'undefined' &&
+    (window.SpeechRecognition || window.webkitSpeechRecognition);
+}
+
+export default {
+  name: 'VoiceInput',
+  emits: ['close', 'done'],
+  setup(props, { emit }) {
+    const text = ref('');
+    const listening = ref(false);
+    const ops = ref([]);          // 解析出的操作
+    const parsed = ref(false);    // 是否已解析（决定显示"确认清单"还是"输入区"）
+    const executing = ref(false);
+    const taInput = ref(null);
+    const canSpeak = speechSupported();
+    let recog = null;
+
+    function startSpeech() {
+      if (!canSpeak) { toast('这台设备不支持一键语音，请点输入框用键盘的🎤说话', { duration: 3000 }); return; }
+      try {
+        const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+        recog = new SR();
+        recog.lang = 'zh-CN';
+        recog.interimResults = true;
+        recog.continuous = true;
+        let finalText = '';
+        recog.onresult = (e) => {
+          let interim = '';
+          for (let i = e.resultIndex; i < e.results.length; i++) {
+            const r = e.results[i];
+            if (r.isFinal) finalText += r[0].transcript;
+            else interim += r[0].transcript;
+          }
+          text.value = (finalText + interim).trim();
+        };
+        recog.onerror = (e) => {
+          listening.value = false;
+          const msg = e.error === 'not-allowed'
+            ? '麦克风被禁用了，请在浏览器里允许麦克风，或改用键盘的🎤'
+            : '语音识别不可用，请点输入框用键盘的🎤说话，或直接打字';
+          toast(msg, { duration: 3500 });
+        };
+        recog.onend = () => { listening.value = false; };
+        recog.start();
+        listening.value = true;
+      } catch (err) {
+        listening.value = false;
+        toast('无法启动语音，请改用键盘的🎤或直接打字', { duration: 3000 });
+      }
+    }
+    function stopSpeech() {
+      if (recog) { try { recog.stop(); } catch (e) {} }
+      listening.value = false;
+    }
+
+    function doParse() {
+      stopSpeech();
+      const t = text.value.trim();
+      if (!t) { toast('请先说话或输入一句话'); return; }
+      const result = parseVoiceCommand(t);
+      // 给每条补上"是否有问题"的标记与可读展示
+      ops.value = result.map((o, i) => annotate(o, result, i));
+      parsed.value = true;
+      if (!ops.value.length) toast('没听懂这句话，换个说法试试，或直接打字', { duration: 3000 });
+    }
+
+    // 预演每条操作，算出可读描述 + 是否需要新建的层级（不落库）
+    function annotate(op, all, index) {
+      if (op.type === 'new_location') {
+        return { ...op, ok: op.path.length > 0, label: '新建位置', text: op.path.join(' › ') };
+      }
+      if (op.type === 'put_item') {
+        const okName = !!op.name;
+        return {
+          ...op, ok: okName,
+          label: '存放物品',
+          text: (op.name || '（缺物品名）') + '　放在　' + (op.path.join(' › ') || '（未指定位置）'),
+        };
+      }
+      return { ...op, ok: false, label: '没听懂', text: op.raw || '' };
+    }
+
+    // 允许用户在确认前删掉某条误识别
+    function removeOp(i) { ops.value.splice(i, 1); }
+
+    async function confirmExecute() {
+      const list = ops.value.filter(o => o.ok);
+      if (!list.length) { toast('没有可执行的操作'); return; }
+      executing.value = true;
+      let newLoc = 0, newItem = 0, autoCreated = [];
+      try {
+        for (const op of list) {
+          if (op.type === 'new_location') {
+            const { created } = await ensureLocationPath(op.path);
+            newLoc += created.length;
+            autoCreated.push(...created);
+          } else if (op.type === 'put_item') {
+            let locationId = null;
+            if (op.path.length) {
+              const r = await ensureLocationPath(op.path);
+              locationId = r.locationId;
+              if (r.created.length) autoCreated.push(...r.created);
+            }
+            await addItem({ name: op.name, locationId });
+            newItem++;
+          }
+        }
+        const bits = [];
+        if (newItem) bits.push(`记录 ${newItem} 件物品`);
+        if (newLoc) bits.push(`新建 ${newLoc} 个位置`);
+        toast('完成：' + (bits.join('，') || '无变化'), { duration: 3000 });
+        emit('done');
+      } catch (e) {
+        toast(e.message || '执行失败', { type: 'error', duration: 3000 });
+      } finally {
+        executing.value = false;
+      }
+    }
+
+    function backToEdit() { parsed.value = false; }
+    async function focusText() { await nextTick(); if (taInput.value) taInput.value.focus(); }
+
+    onBeforeUnmount(stopSpeech);
+
+    return {
+      text, listening, ops, parsed, executing, taInput, canSpeak,
+      startSpeech, stopSpeech, doParse, removeOp, confirmExecute,
+      backToEdit, focusText,
+      emitClose: () => emit('close'),
+    };
+  },
+  template: `
+    <div class="sheet-mask" @click.self="emitClose">
+      <div class="sheet sheet-auto voice-sheet">
+        <div class="sheet-header">
+          <button class="btn-text" @click="emitClose">取消</button>
+          <div class="sheet-title">说一句话，快速记录</div>
+          <span class="sheet-header-spacer"></span>
+        </div>
+
+        <div class="sheet-body">
+          <!-- 输入阶段 -->
+          <template v-if="!parsed">
+            <div class="voice-examples">
+              可以这样说（也可以打字）：<br>
+              「新建一个主卧，在主卧下面新建衣柜」<br>
+              「把黄衣服放在次卧衣柜里」
+            </div>
+
+            <textarea ref="taInput" v-model="text" class="input voice-textarea" rows="3"
+                      placeholder="点这里，用键盘上的 🎤 说话，或直接打字" @focus="stopSpeech"></textarea>
+
+            <button v-if="canSpeak" class="voice-mic" :class="{ 'voice-mic-on': listening }"
+                    @click="listening ? stopSpeech() : startSpeech()">
+              <span class="voice-mic-icon">🎤</span>
+              {{ listening ? '正在听…点击停止' : '一键语音（点击开始说）' }}
+            </button>
+            <div v-else class="voice-hint">
+              这台设备没有网页语音，请点上面输入框，用<b>手机键盘上的 🎤</b> 说话最稳。
+            </div>
+
+            <button class="btn-primary btn-lg btn-block" @click="doParse">下一步：看看要做什么</button>
+          </template>
+
+          <!-- 确认阶段 -->
+          <template v-else>
+            <div class="voice-review-title">请确认要执行的操作：</div>
+            <div v-if="!ops.length" class="voice-empty">没听懂，请返回换个说法。</div>
+            <div class="voice-oplist">
+              <div v-for="(op, i) in ops" :key="i" class="voice-op" :class="{ 'voice-op-bad': !op.ok }">
+                <div class="voice-op-main">
+                  <span class="voice-op-tag" :class="op.type">{{ op.label }}</span>
+                  <span class="voice-op-text">{{ op.text }}</span>
+                </div>
+                <button class="voice-op-del" @click="removeOp(i)">×</button>
+              </div>
+            </div>
+            <div class="voice-note">位置不存在的会<b>自动创建</b>。有识别错的可以点 × 删掉，或返回重说。</div>
+            <div class="voice-actions">
+              <button class="btn-outline btn-block" @click="backToEdit">‹ 返回修改</button>
+              <button class="btn-primary btn-block" :disabled="executing" @click="confirmExecute">
+                {{ executing ? '执行中…' : '确认执行' }}
+              </button>
+            </div>
+          </template>
+        </div>
+      </div>
+    </div>
+  `,
+};

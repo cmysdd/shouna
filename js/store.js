@@ -126,6 +126,28 @@ export async function addLocation(parentId, name) {
   return rec;
 }
 
+// 在指定父级下按名字找直接子位置（同名取第一个）
+export function findChildByName(parentId, name) {
+  name = (name || '').trim();
+  return store.locations.find(l =>
+    (l.parentId || null) === (parentId || null) && l.name === name) || null;
+}
+
+// 按路径逐级"有则复用、无则新建"，返回 { locationId, created: [新建的名字…] }
+// names 形如 ['主卧','衣柜']；用于语音指令里"把X放在A的B里"时自动补建缺失层级。
+export async function ensureLocationPath(names) {
+  const created = [];
+  let parentId = null;
+  for (const raw of names) {
+    const name = (raw || '').trim();
+    if (!name) continue;
+    let node = findChildByName(parentId, name);
+    if (!node) { node = await addLocation(parentId, name); created.push(name); }
+    parentId = node.id;
+  }
+  return { locationId: parentId, created };
+}
+
 export async function renameLocation(id, name) {
   name = (name || '').trim();
   const loc = getLocation(id);

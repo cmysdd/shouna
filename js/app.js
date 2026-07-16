@@ -11,6 +11,7 @@ import ItemCard from './components/item-card.js';
 import TagInput from './components/tag-input.js';
 import LocationPicker from './components/location-picker.js';
 import CategoryIcon from './components/category-icon.js';
+import VoiceInput from './components/voice-input.js';
 
 import HomeView from './views/home.js';
 import AddEditView from './views/add-edit.js';
@@ -56,7 +57,10 @@ const App = {
       updateReady.value = true;
     });
     function applyUpdate() {
-      if (waitingSW) waitingSW.postMessage({ type: 'SKIP_WAITING' });
+      if (waitingSW) {
+        window.__updateRequested = true; // 只有用户主动更新才允许 controllerchange 触发刷新
+        waitingSW.postMessage({ type: 'SKIP_WAITING' });
+      }
       updateReady.value = false;
     }
 
@@ -160,6 +164,7 @@ app.component('item-card', ItemCard);
 app.component('tag-input', TagInput);
 app.component('location-picker', LocationPicker);
 app.component('category-icon', CategoryIcon);
+app.component('voice-input', VoiceInput);
 
 async function boot() {
   initRouter();
@@ -190,7 +195,9 @@ function registerSW() {
 
   let reloading = false;
   navigator.serviceWorker.addEventListener('controllerchange', () => {
-    if (reloading) return;
+    // 首次安装时 SW 接管页面也会触发本事件——那时不该刷新（否则用户第一次打开会莫名闪一下）。
+    // 只有用户点了「立即更新」（__updateRequested）才刷新加载新版本。
+    if (!window.__updateRequested || reloading) return;
     reloading = true;
     location.reload();
   });
