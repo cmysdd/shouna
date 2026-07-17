@@ -24,7 +24,7 @@ export default {
     manage: { type: Boolean, default: false },
     selectedId: { type: String, default: null },
   },
-  emits: ['tap', 'select'],
+  emits: ['tap', 'select', 'peek'],
   setup(props) {
     // 计算整棵可见树的布局
     const layout = computed(() => {
@@ -109,7 +109,8 @@ export default {
           <span class="map-node-name" :style="{ color: n.isHome ? '#fff' : '#1f2621' }">
             <span v-if="n.isHome">🏠</span><span v-else>📁</span> {{ n.name }}
           </span>
-          <span v-if="n.count" class="map-node-count" :style="{ background: n.color }">{{ n.count }}</span>
+          <span v-if="n.count" class="map-node-count" :style="{ background: n.color }"
+                @click.stop="$emit('peek', n)">{{ n.count }}</span>
           <span v-if="n.hasKids && !n.isHome" class="map-node-toggle" :style="{ color: n.color }">
             {{ n.expanded ? '−' : '+' }}
           </span>

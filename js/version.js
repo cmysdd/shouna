@@ -1,10 +1,19 @@
 // version.js — 版本号 + 每个版本的功能清单（应用内"关于"展示；也是回滚时的对照表）
 // 新增版本时：在数组开头加一条，并把 sw.js 的 CACHE_VERSION 同步为这里的 current。
 
-export const APP_VERSION = 'v8';
+export const APP_VERSION = 'v9';
 
 // 从新到旧
 export const CHANGELOG = [
+  {
+    version: 'v9', date: '2026-07-17',
+    title: '导图上直接看物品',
+    items: [
+      '修复：导图点最外层位置看不到物品、反而收起的问题',
+      '现在点最外层位置会弹出面板直接列出里面的物品；点节点上的彩色数字也可以',
+      '面板里可一键「把物品放到这里」',
+    ],
+  },
   {
     version: 'v8', date: '2026-07-16',
     title: '位置改成真·思维导图',

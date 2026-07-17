@@ -68,11 +68,28 @@ export default {
     const selectedNode = computed(() =>
       selectedNodeId.value ? getLocation(selectedNodeId.value) : null);
 
-    // 非管理态点节点：有子级则展开/收起，叶子则进入看物品；「家」节点只展开
+    // 看某位置里的物品（底部弹出面板，不跳页、不打断导图）
+    const peekId = ref(null);
+    const peekLoc = computed(() => peekId.value ? getLocation(peekId.value) : null);
+    const peekItems = computed(() =>
+      peekId.value ? itemsAt(peekId.value).sort((a, b) => b.updatedAt - a.updatedAt) : []);
+    const peekSubCount = computed(() =>
+      peekId.value ? childrenOf(peekId.value).length : 0);
+    function openPeek(node) { if (!node.isHome) peekId.value = node.id; }
+    function closePeek() { peekId.value = null; }
+    async function addHere() {
+      // 去添加页，并把该位置设为默认位置
+      const id = peekId.value;
+      peekId.value = null;
+      await setMeta('lastLocationId', id);
+      router.push('/add');
+    }
+
+    // 非管理态点节点：有子级则展开/收起；叶子（最外层）则弹出物品面板；「家」节点忽略
     function onMapTap(node) {
       if (node.isHome) return;
       if (node.hasKids) toggleExpand(node.id);
-      else router.push('/locations/' + node.id);
+      else openPeek(node);
     }
     // 管理态点节点：选中它（再点一次同一个可展开/收起）；「家」节点忽略
     function onMapSelect(node) {
@@ -149,6 +166,7 @@ export default {
     return {
       viewMode, setView, expanded, toggleExpand,
       selectedNodeId, selectedNode, onMapTap, onMapSelect,
+      peekId, peekLoc, peekItems, peekSubCount, openPeek, closePeek, addHere,
       currentId, current, children, crumbs, hereItems,
       manage, adding, newName, renaming, isEmptyRoot, roomPick,
       COMMON_ROOMS, quickCreateRooms,
@@ -193,9 +211,9 @@ export default {
 
       <!-- ===== 思维导图全景视图 ===== -->
       <template v-else-if="viewMode==='tree'">
-        <div class="map-hint">👆 点节点展开/收起；{{ manage ? '点节点后下方可加子位置、移动、改名、删除' : '点最外层位置进去看物品' }}</div>
+        <div class="map-hint">👆 有＋/−的点一下展开收起；最外层的点一下看物品；点彩色数字也能看物品</div>
         <location-map :expanded="expanded" :manage="manage" :selected-id="selectedNodeId"
-          @tap="onMapTap" @select="onMapSelect" />
+          @tap="onMapTap" @select="onMapSelect" @peek="openPeek" />
 
         <!-- 管理态：选中节点后的操作条 -->
         <div v-if="manage && selectedNode" class="map-actionbar">
@@ -282,6 +300,27 @@ export default {
 
       <!-- 移动位置：选新上级 -->
       <location-picker v-if="showMovePicker" @select="onMovePick" @close="cancelMove" />
+
+      <!-- 看某位置里的物品（导图点叶子/数字角标弹出） -->
+      <div v-if="peekLoc" class="sheet-mask" @click.self="closePeek">
+        <div class="sheet sheet-auto">
+          <div class="sheet-header">
+            <button class="btn-text" @click="closePeek">关闭</button>
+            <div class="sheet-title view-title-ellipsis">📍 {{ pathText(peekId) }}</div>
+            <span class="sheet-header-spacer"></span>
+          </div>
+          <div class="sheet-body">
+            <template v-if="peekItems.length">
+              <div class="section-label">直接放在这里的物品（{{ peekItems.length }}）</div>
+              <item-card v-for="it in peekItems" :key="it.id" :item="it" />
+            </template>
+            <div v-else class="loc-empty-hint">
+              这里还没有直接放的物品{{ peekSubCount ? '（里面的 ' + peekSubCount + ' 个子位置里可能有，点导图上的子节点看）' : '' }}。
+            </div>
+            <button class="btn-primary btn-block" @click="addHere">＋ 把物品放到这里</button>
+          </div>
+        </div>
+      </div>
     </div>
   `,
 };
